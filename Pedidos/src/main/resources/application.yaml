@@ -1,0 +1,34 @@
+spring:
+  application:
+    name: pedidos
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${OIDC_ISSUER_URI:}
+          audiences: ${OIDC_AUDIENCE:pedidos}
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:pedidos}
+    password: ${RABBITMQ_PASSWORD:pedidos_dev}
+    listener:
+      simple:
+        prefetch: 1
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+server:
+  port: 8082
+  servlet:
+    session:
+      cookie:
+        name: JSESSIONID
+        http-only: true
+        same-site: lax
+        secure: ${SESSION_COOKIE_SECURE:false}
+google:
+  client-id: ${GOOGLE_CLIENT_ID:}
+catalogo:
+  url: ${CATALOGO_URL:http://localhost:8081}

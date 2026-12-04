@@ -1,0 +1,202 @@
+x-mensageria: &mensageria
+  RABBITMQ_HOST: ${RABBITMQ_HOST:-rabbitmq}
+  RABBITMQ_PORT: ${RABBITMQ_PORT:-5672}
+  RABBITMQ_USER: ${RABBITMQ_USER:-pedidos}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-pedidos_dev}
+  RABBITMQ_DLQ: ${RABBITMQ_DLQ:-loja.dlq}
+  EXCHANGE_PEDIDO: ${EXCHANGE_PEDIDO:-ORDER.PAYMENT}
+  EXCHANGE_RESERVA: ${EXCHANGE_RESERVA:-ESTOQUE.RESERVA.RESULTADO}
+  EXCHANGE_CONFIRMADO: ${EXCHANGE_CONFIRMADO:-PAYMENT.CONFIRMED}
+  EXCHANGE_FALHOU: ${EXCHANGE_FALHOU:-PAYMENT.FAILED}
+  FILA_ESTOQUE_RESERVAR: ${FILA_ESTOQUE_RESERVAR:-estoque.reservar}
+  FILA_PAGAMENTOS_INTENCAO: ${FILA_PAGAMENTOS_INTENCAO:-pagamentos.intencao}
+  FILA_PAGAMENTOS_RESERVA: ${FILA_PAGAMENTOS_RESERVA:-pagamentos.reserva}
+  FILA_PEDIDOS_RECUSADA: ${FILA_PEDIDOS_RECUSADA:-pedidos.reserva-recusada}
+  FILA_ESTOQUE_CONFIRMADO: ${FILA_ESTOQUE_CONFIRMADO:-estoque.pagamento-confirmado}
+  FILA_PEDIDOS_CONFIRMADO: ${FILA_PEDIDOS_CONFIRMADO:-pedidos.pagamento-confirmado}
+  FILA_EMAIL_CONFIRMADO: ${FILA_EMAIL_CONFIRMADO:-email.pagamento-confirmado}
+  FILA_ESTOQUE_FALHOU: ${FILA_ESTOQUE_FALHOU:-estoque.pagamento-falhou}
+  FILA_PEDIDOS_FALHOU: ${FILA_PEDIDOS_FALHOU:-pedidos.pagamento-falhou}
+
+x-healthcheck: &healthcheck
+  interval: 10s
+  timeout: 5s
+  retries: 3
+  start_period: 30s
+
+services:
+  ministack:
+    image: &ministack_image ministackorg/ministack:1.5.39
+    stop_grace_period: 60s
+    environment:
+      DOCKER_NETWORK: ${COMPOSE_PROJECT_NAME}_default
+      MINISTACK_HOSTNAME: ${COMPOSE_PROJECT_NAME}-ministack
+      MINISTACK_DOCKER_TIMEOUT: ${MINISTACK_DOCKER_TIMEOUT:-120}
+      PERSIST_STATE: "1"
+      RDS_PERSIST: "1"
+    ports:
+      - "127.0.0.1:${MINISTACK_PORT:-4566}:4566"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ministack_state:/tmp/ministack-state
+
+  provisionar:
+    image: *ministack_image
+    entrypoint: ["python", "-u", "/infra/provisionar.py"]
+    healthcheck:
+      disable: true
+    environment:
+      AWS_ENDPOINT_URL: ${AWS_ENDPOINT_URL:-http://ministack:4566}
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-test}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-test}
+      RDS_INSTANCE_ID: ${RDS_INSTANCE_ID:-loja-estoque}
+      CACHE_CLUSTER_ID: ${CACHE_CLUSTER_ID:-loja-cache}
+      PEDIDOS_CACHE_CLUSTER_ID: ${PEDIDOS_CACHE_CLUSTER_ID:-loja-pedidos}
+      MYSQL_USER: ${MYSQL_USER:-estoque}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-estoque_dev}
+    depends_on:
+      ministack:
+        condition: service_healthy
+    volumes:
+      - ./infra/ministack:/infra:ro
+      - ./mysql/init:/sql:ro
+      - endpoints:/endpoints
+
+  rabbitmq:
+    image: rabbitmq:4.4.1-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-pedidos}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-pedidos_dev}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    hostname: rabbitmq
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_port_connectivity && rabbitmq-diagnostics -q check_port_listener 15672"]
+
+  topologia:
+    image: python:3.11-alpine
+    entrypoint: ["python", "/infra/topologia.py"]
+    environment:
+      <<: *mensageria
+      RETRY_MIN_MS: ${RETRY_MIN_MS:-5000}
+      MENSAGEM_MAX_TENTATIVAS: ${MENSAGEM_MAX_TENTATIVAS:-3}
+      RETRY_MAX_MS: ${RETRY_MAX_MS:-10000}
+    volumes:
+      - ./infra/rabbitmq/topologia.py:/infra/topologia.py:ro
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  pedidos:
+    build: ./Pedidos
+    deploy:
+      replicas: ${PEDIDOS_REPLICAS:-1}
+    volumes:
+      - endpoints:/endpoints:ro
+    environment:
+      <<: *mensageria
+      SPRING_CONFIG_IMPORT: file:/endpoints/pedidos.properties
+      CATALOGO_URL: ${CATALOGO_URL:-http://catalogo:8081}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      OIDC_ISSUER_URI: ${OIDC_ISSUER_URI:-}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-pedidos}
+    healthcheck:
+      <<: *healthcheck
+      test:
+        - CMD
+        - bash
+        - -ec
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/8082
+          printf 'GET /actuator/health HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3
+          read -r -t 4 protocolo status restante <&3
+          [[ "$$status" == 200 ]]
+    depends_on:
+      provisionar:
+        condition: service_completed_successfully
+      catalogo:
+        condition: service_started
+      topologia:
+        condition: service_completed_successfully
+
+  estoque:
+    build: ./Estoque
+    deploy:
+      replicas: ${ESTOQUE_REPLICAS:-3}
+    environment:
+      <<: *mensageria
+      MYSQL_ENDPOINT_FILE: /endpoints/mysql
+      REDIS_ADDR_FILE: /endpoints/redis
+      MYSQL_ENDPOINT: ${MYSQL_ENDPOINT:-}
+      REDIS_ADDR: ${REDIS_ADDR:-}
+      MYSQL_USER: ${MYSQL_USER:-estoque}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-estoque_dev}
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "dotnet", "Estoque.dll", "healthcheck"]
+    depends_on:
+      provisionar:
+        condition: service_completed_successfully
+      topologia:
+        condition: service_completed_successfully
+    volumes:
+      - endpoints:/endpoints:ro
+
+  pagamentos:
+    build: ./Pagamentos
+    environment:
+      <<: *mensageria
+      PAGAMENTO_LATENCIA_SEGUNDOS: ${PAGAMENTO_LATENCIA_SEGUNDOS:-1}
+      PAGAMENTO_FALHA_PERCENTUAL: ${PAGAMENTO_FALHA_PERCENTUAL:-0}
+      PAGAMENTO_PRAZO_SEGUNDOS: ${PAGAMENTO_PRAZO_SEGUNDOS:-30}
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8084/health', timeout=3).close()"]
+    volumes:
+      - pagamentos_data:/dados
+    depends_on:
+      topologia:
+        condition: service_completed_successfully
+
+  catalogo:
+    build: ./Catalogo
+    environment:
+      REDIS_ADDR: ${REDIS_ADDR:-}
+      REDIS_ADDR_FILE: /endpoints/redis
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "/app/catalogo", "healthcheck"]
+    depends_on:
+      estoque:
+        condition: service_started
+      provisionar:
+        condition: service_completed_successfully
+    volumes:
+      - ./Catalogo/data:/app/data:ro
+      - endpoints:/endpoints:ro
+    ports:
+      - "127.0.0.1:${CATALOGO_PORT:-8081}:8081"
+
+  siteloja:
+    build: ./SiteLoja
+    environment:
+      PEDIDOS_URL: ${PEDIDOS_URL:-http://pedidos:8082}
+      CATALOGO_URL: ${CATALOGO_URL:-http://catalogo:8081}
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+    depends_on:
+      - catalogo
+      - pedidos
+    ports:
+      - "127.0.0.1:${SITELOJA_PORT:-8080}:8080"
+      - "127.0.0.1:${PEDIDOS_PORT:-8082}:8082"
+
+volumes:
+  ministack_state:
+  endpoints:
+  rabbitmq_data:
+  pagamentos_data:

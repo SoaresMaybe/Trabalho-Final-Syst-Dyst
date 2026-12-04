@@ -1,0 +1,233 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Eventos da SiteLoja, versão 1",
+  "type": "object",
+  "required": [
+    "messageId",
+    "correlationId",
+    "type",
+    "version",
+    "occurredAt",
+    "payload"
+  ],
+  "properties": {
+    "messageId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "correlationId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "type": {
+      "enum": [
+        "ORDER.PAYMENT",
+        "ESTOQUE.RESERVA.RESULTADO",
+        "PAYMENT.CONFIRMED",
+        "PAYMENT.FAILED"
+      ]
+    },
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "pedidoId",
+        "clienteId"
+      ],
+      "properties": {
+        "pedidoId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "clienteId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "ORDER.PAYMENT"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "totalCentavos",
+              "itens"
+            ],
+            "properties": {
+              "totalCentavos": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "itens": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "produtoId",
+                    "titulo",
+                    "quantidade",
+                    "valorUnitarioCentavos"
+                  ],
+                  "properties": {
+                    "produtoId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "titulo": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "quantidade": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "valorUnitarioCentavos": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "ESTOQUE.RESERVA.RESULTADO"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "RESERVADA",
+                  "RECUSADA"
+                ]
+              },
+              "produtoIndisponivel": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1,
+                "maxLength": 64
+              }
+            },
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "RECUSADA"
+                }
+              }
+            },
+            "then": {
+              "type": "object",
+              "required": [
+                "produtoIndisponivel"
+              ],
+              "properties": {
+                "produtoIndisponivel": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "PAYMENT.CONFIRMED"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "totalCentavos",
+              "status"
+            ],
+            "properties": {
+              "totalCentavos": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "status": {
+                "const": "CONFIRMADO"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "PAYMENT.FAILED"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "totalCentavos",
+              "status"
+            ],
+            "properties": {
+              "totalCentavos": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "status": {
+                "enum": [
+                  "FALHOU",
+                  "EXPIRADO"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

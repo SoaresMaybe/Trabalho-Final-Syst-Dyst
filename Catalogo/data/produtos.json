@@ -1,0 +1,8 @@
+[
+  { "id": "bosque", "name": "Caderno Bosque", "category": "Cadernos", "detail": "A5 · 96 folhas pautadas", "price": 3900 },
+  { "id": "solar", "name": "Planner Solar", "category": "Planners", "detail": "Sem data · 52 semanas", "price": 5800 },
+  { "id": "mare", "name": "Bloco Maré", "category": "Blocos", "detail": "A6 · 80 folhas lisas", "price": 2400 },
+  { "id": "argila", "name": "Caderno Argila", "category": "Cadernos", "detail": "A5 · 96 folhas pontilhadas", "price": 4200 },
+  { "id": "lunar", "name": "Planner Lunar", "category": "Planners", "detail": "Mensal · 12 meses", "price": 5200 },
+  { "id": "lima", "name": "Bloco Lima", "category": "Blocos", "detail": "A6 · 60 folhas quadriculadas", "price": 2200 }
+]
